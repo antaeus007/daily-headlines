@@ -1,0 +1,4 @@
+# Built by GitHub Actions on each run, not stored in the repo
+data/
+_site/
+__pycache__/

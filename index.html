@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Headlines">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f4ef">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Daily Headlines For Venky</title>
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --ink:#1a1a1a; --muted:#6b6b6b; --rule:#dedad0; --accent:#8a1c1c; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141414; --card:#1e1e1e; --ink:#ececec; --muted:#9a9a9a; --rule:#333; --accent:#e58a7a; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 Georgia, "Times New Roman", serif; }
+  header { text-align:center; padding:calc(28px + env(safe-area-inset-top)) 16px 14px; border-bottom:3px double var(--rule); }
+  h1 { margin:0; font-size:2.2rem; letter-spacing:.02em; }
+  .sub { color:var(--muted); font:13px/1.4 system-ui, sans-serif; margin-top:6px; }
+  .bar { position:sticky; top:0; z-index:1; background:var(--bg); border-bottom:1px solid var(--rule);
+         padding:10px 16px; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; align-items:center;
+         font:14px system-ui, sans-serif; }
+  button { font:inherit; cursor:pointer; padding:7px 16px; border-radius:999px; border:1px solid var(--rule);
+           background:var(--card); color:var(--ink); }
+  button.tab[aria-selected="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  #refresh { background:var(--accent); color:#fff; border-color:var(--accent); margin-left:12px; }
+  @media (prefers-color-scheme: dark) { #refresh { color:#141414; } }
+  #refresh:disabled { opacity:.6; cursor:wait; }
+  main { max-width:1280px; margin:0 auto; padding:20px 16px 48px; display:grid; gap:20px;
+         grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); }
+  main[hidden] { display:none; }
+  section, article { background:var(--card); border:1px solid var(--rule); border-radius:6px; padding:16px 18px; }
+  h2, .pub { margin:0 0 8px; font:700 .8rem system-ui, sans-serif; color:var(--accent);
+             text-transform:uppercase; letter-spacing:.08em; }
+  h2 { font-size:1.05rem; border-bottom:1px solid var(--rule); padding-bottom:8px; }
+  ol { list-style:none; margin:0; padding:0; }
+  li { padding:9px 0; border-bottom:1px solid var(--rule); }
+  li:last-child { border-bottom:0; }
+  a { color:var(--ink); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  li a:visited { color:var(--muted); }
+  article a { font-size:1.15rem; }
+  article { display:flex; flex-direction:column; }
+  .slot { flex:1; }
+  .nav { display:flex; align-items:center; justify-content:space-between; margin-top:12px; padding-top:10px;
+         border-top:1px solid var(--rule); font:13px system-ui, sans-serif; color:var(--muted); }
+  .nav button { padding:2px 14px; font-size:18px; line-height:1.2; }
+  .nav button:disabled { opacity:.35; cursor:default; }
+  time, .note { display:block; color:var(--muted); font:12px system-ui, sans-serif; margin-top:4px; }
+  .meta { display:flex; align-items:center; gap:10px; margin-top:4px; }
+  .meta time { margin-top:0; }
+  .copy { font:11px system-ui, sans-serif; color:var(--muted); background:none; padding:1px 10px; }
+  .copy:hover { color:var(--bg); background:var(--ink); border-color:var(--ink); }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); max-width:min(720px, calc(100% - 32px));
+           background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:8px;
+           font:13px/1.4 system-ui, sans-serif; z-index:2; }
+  .tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
+  .tags button { font:11px system-ui, sans-serif; color:var(--muted); background:none; padding:1px 8px; }
+  .tags button:hover, .tags button.on { color:var(--bg); background:var(--accent); border-color:var(--accent); }
+  .note { grid-column:1 / -1; text-align:center; font-size:14px; padding:24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Daily Headlines For Venky</h1>
+  <div class="sub" id="status"></div>
+</header>
+<div class="bar">
+  <button class="tab" id="tab-headlines" aria-selected="true">Today's Headlines</button>
+  <button class="tab" id="tab-archive" aria-selected="false">From the Archive</button>
+  <button id="refresh">&#8635; Refresh</button>
+  <button id="clear" hidden></button>
+</div>
+<div id="toast" hidden></div>
+<main id="headlines"></main>
+<main id="archive" hidden></main>
+<script>
+  const $ = id => document.getElementById(id);
+  const el = (tag, text, cls) => {
+    const e = document.createElement(tag);
+    if (text) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  const link = item => {
+    const a = el("a", item.title);
+    a.href = item.link; a.target = "_blank"; a.rel = "noopener";
+    return a;
+  };
+
+  // Headline words only: punctuation and search operator words (and, or, not, near, pre)
+  // would change a ProQuest or EBSCO search.
+  const words = item => item.title.replace(/^Exclusive\s*\|\s*/i, "").replace(/[^\p{L}\p{N}'’\s-]/gu, " ")
+    .split(/\s+/).filter(w => w && !/^(and|or|not|near|pre)$/i.test(w)).join(" ");
+
+  // Date line with a Copy button that puts the headline on the clipboard for searching in ProQuest, PressReader or EBSCO.
+  function meta(item, when) {
+    const d = el("div", "", "meta"), b = el("button", "Copy", "copy");
+    b.title = "Copy the headline to search for it in ProQuest, PressReader or EBSCO";
+    b.onclick = () => {
+      const q = words(item);
+      navigator.clipboard.writeText(q).then(() => showToast("Copied: " + q), () => showToast("Couldn't copy: " + q));
+    };
+    if (item.date) d.append(el("time", when(item.date)));
+    d.append(b);
+    return d;
+  }
+  let toastTimer;
+  function showToast(text) {
+    $("toast").textContent = text; $("toast").hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 6000);
+  }
+  const tags = item => {
+    const d = el("div", "", "tags");
+    d.append(...item.tags.map(t => {
+      const b = el("button", t, t === filter ? "on" : "");
+      b.title = "Show only articles tagged " + t;
+      b.onclick = () => setFilter(filter === t ? null : t);
+      return b;
+    }));
+    return d;
+  };
+
+  // Clicking a tag shows only articles carrying it, on both tabs, until cleared.
+  let filter = null;
+  function setFilter(tag) {
+    filter = tag;
+    for (const e of document.querySelectorAll("main li, main article")) {
+      e.hidden = !!filter && !(e._tags || []).includes(filter);
+      e._filter?.(filter);
+    }
+    for (const s of document.querySelectorAll("main section"))
+      s.hidden = !s.querySelector("li:not([hidden])");
+    for (const b of document.querySelectorAll(".tags button")) b.classList.toggle("on", b.textContent === filter);
+    for (const m of document.querySelectorAll("main")) {
+      m.querySelector(".empty")?.remove();
+      if (filter && m.querySelector("li, article") && !m.querySelector("li:not([hidden]), article:not([hidden])"))
+        m.append(el("div", "No articles tagged " + filter + " here.", "note empty"));
+    }
+    $("clear").hidden = !filter;
+    $("clear").textContent = "Tag: " + filter + "  ✕";
+  }
+  const ago = iso => {
+    const m = Math.round((Date.now() - new Date(iso)) / 60000);
+    return m < 1 ? "just now" : m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : Math.round(m / 1440) + "d ago";
+  };
+
+  const longDate = iso => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+
+  // One card per publication of today's headlines.
+  function showGroups(where, groups, emptyText, when) {
+    $(where).replaceChildren(...groups.map(g => {
+      const s = el("section"), ol = el("ol");
+      s.append(el("h2", g.source), ol);
+      if (!g.items.length) ol.append(el("li", emptyText, "note"));
+      for (const it of g.items) {
+        const li = el("li");
+        li._tags = it.tags;
+        li.append(link(it));
+        li.append(meta(it, when));
+        if (it.tags.length) li.append(tags(it));
+        ol.append(li);
+      }
+      return s;
+    }));
+  }
+  const showHeadlines = groups => showGroups("headlines", groups, "Could not load this feed.", ago);
+
+  // One card per publication showing one article at a time; ‹ › step through its articles.
+  function showArchive(groups) {
+    groups = groups.filter(g => g.items.length);
+    if (!groups.length) return $("archive").replaceChildren(el("div", "No archive articles came back. Try Refresh.", "note"));
+    $("archive").replaceChildren(...groups.map(g => {
+      const a = el("article"), slot = el("div", "", "slot"), nav = el("div", "", "nav");
+      const prev = el("button", "‹"), next = el("button", "›"), count = el("span");
+      prev.setAttribute("aria-label", "Previous article");
+      next.setAttribute("aria-label", "Next article");
+      let list = g.items, i = 0;
+      const show = () => {
+        const it = list[i];
+        slot.replaceChildren(link(it), meta(it, longDate), ...(it.tags.length ? [tags(it)] : []));
+        count.textContent = `${i + 1} / ${list.length}`;
+        prev.disabled = next.disabled = list.length < 2;
+      };
+      prev.onclick = () => { i = (i - 1 + list.length) % list.length; show(); };
+      next.onclick = () => { i = (i + 1) % list.length; show(); };
+      // With a tag filter on, the arrows step only through this publication's matching articles.
+      a._tags = [...new Set(g.items.flatMap(it => it.tags))];
+      a._filter = tag => {
+        list = tag ? g.items.filter(it => it.tags.includes(tag)) : g.items;
+        if (!list.length) list = g.items;
+        i = 0; show();
+      };
+      nav.append(prev, count, next);
+      a.append(el("div", g.source, "pub"), slot, nav);
+      show();
+      return a;
+    }));
+  }
+
+  const ARCHIVE_SHOWN = 5;
+  const pick = (items, n) => {
+    const a = [...items];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a.slice(0, n);
+  };
+
+  // GitHub refreshes these data files every hour; Refresh reloads the latest copy and draws new archive articles.
+  async function load(name, show) {
+    $(name).replaceChildren(el("div", "Loading…", "note"));
+    try {
+      const data = await (await fetch("data/" + name + ".json?t=" + Date.now(), { cache: "no-store" })).json();
+      show(name === "archive" ? data.groups.map(g => ({ ...g, items: pick(g.items, ARCHIVE_SHOWN) })) : data.groups);
+      setFilter(filter);
+      return data.updated;
+    } catch {
+      $(name).replaceChildren(el("div", "Couldn't load the latest headlines. Check your connection and tap Refresh.", "note"));
+    }
+  }
+
+  async function refresh() {
+    $("refresh").disabled = true;
+    const [updated] = await Promise.all([load("headlines", showHeadlines), load("archive", showArchive)]);
+    $("status").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })
+      + (updated ? " · headlines updated " + ago(updated) : "");
+    $("refresh").disabled = false;
+  }
+
+  function showTab(name) {
+    for (const n of ["headlines", "archive"]) $("tab-" + n).setAttribute("aria-selected", n === name);
+    $("headlines").hidden = name !== "headlines";
+    $("archive").hidden = name !== "archive";
+  }
+  $("tab-headlines").onclick = () => showTab("headlines");
+  $("tab-archive").onclick = () => showTab("archive");
+
+  $("refresh").onclick = refresh;
+  $("clear").onclick = () => setFilter(null);
+  refresh();
+</script>
+</body>
+</html>
