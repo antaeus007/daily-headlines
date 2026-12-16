@@ -195,8 +195,48 @@ def headlines_for(name):
     return {"source": name, "items": [as_json(i, name) for i in items[:PER_SOURCE]]}
 
 
-def archive_for(name):
-    """Random articles from random two-week windows in the last ARCHIVE_YEARS years."""
+# Archive by age: unit -> (days per unit, numbers offered, half-width of the date window in days)
+AGES = {"days": (1, range(1, 7), 0), "weeks": (7, range(1, 4), 2),
+        "months": (30, range(1, 12), 4), "years": (365, range(1, 6), 8)}
+
+
+def parse_age(unit, n):
+    """("weeks", "2") -> ("weeks", 2) when it is one of the offered ages, else None."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return None
+    return (unit, n) if unit in AGES and n in AGES[unit][1] else None
+
+
+def dated_archive_for(name, unit, n):
+    """Articles from about n units ago. Google's date filter is loose, so each article's own date is
+    checked; publications that publish rarely get one wider window."""
+    site = SOURCES[name][0]
+    per, _, half = AGES[unit]
+    centre = date.today() - timedelta(days=per * n)
+    for width in (half, max(half * 4, 3)):
+        start, end = centre - timedelta(days=width), centre + timedelta(days=width)
+        query = f"after:{start - timedelta(days=1)}+before:{end + timedelta(days=1)}"
+        try:
+            items = fetch(GOOGLE.format(site, query))
+        except Exception:
+            items = []
+        lo = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
+        hi = datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=1)
+        items = [i for i in items if i["date"] and lo <= i["date"] < hi and not i["title"].endswith(" summary")]
+        if items:
+            picks = random.sample(items, min(ARCHIVE_PER_SOURCE, len(items)))
+            picks.sort(key=lambda i: i["date"], reverse=True)
+            return [as_json(i, name) for i in picks]
+    return []
+
+
+def archive_for(name, age=None):
+    """Random articles from random two-week windows in the last ARCHIVE_YEARS years,
+    or, with age=(unit, n), from about that long ago."""
+    if age:
+        return dated_archive_for(name, *age)
     site = SOURCES[name][0]
     picks, seen = [], set()
     for _ in range(3):  # more windows while short of ARCHIVE_PER_SOURCE
@@ -230,6 +270,7 @@ def get_headlines():
         return list(pool.map(headlines_for, SOURCES))
 
 
-def get_archive():
+def get_archive(age=None):
     with ThreadPoolExecutor(len(SOURCES)) as pool:
-        return [{"source": name, "items": items} for name, items in zip(SOURCES, pool.map(archive_for, SOURCES))]
+        groups = pool.map(lambda name: archive_for(name, age), SOURCES)
+        return [{"source": name, "items": items} for name, items in zip(SOURCES, groups)]

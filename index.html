@@ -62,6 +62,15 @@
   .tags { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }
   .tags button { font:11px system-ui, sans-serif; color:var(--muted); background:none; padding:1px 8px; }
   .tags button:hover, .tags button.on { color:var(--bg); background:var(--accent); border-color:var(--accent); }
+  #ages { max-width:900px; margin:14px auto 0; padding:0 16px; display:flex; flex-wrap:wrap; gap:6px;
+          align-items:center; justify-content:center; font:13px system-ui, sans-serif; }
+  #ages[hidden] { display:none; }
+  #ages .lbl { color:var(--muted); margin-right:2px; }
+  #ages button { padding:6px 14px; }
+  #ages button.on { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+  #nums { display:flex; flex-wrap:wrap; gap:4px; margin-left:8px; }
+  #nums button { padding:6px 0; min-width:38px; }
+  #agenote { width:100%; text-align:center; color:var(--muted); margin-top:4px; }
   .note { grid-column:1 / -1; text-align:center; font-size:14px; padding:24px 0; }
 </style>
 </head>
@@ -77,6 +86,12 @@
   <button id="clear" hidden></button>
 </div>
 <div id="toast" hidden></div>
+<div id="ages" hidden>
+  <span class="lbl">Age</span>
+  <button data-unit="">Any</button><button data-unit="days">Days</button><button data-unit="weeks">Weeks</button><button data-unit="months">Months</button><button data-unit="years">Years</button>
+  <span id="nums"></span>
+  <div id="agenote"></div>
+</div>
 <main id="headlines"></main>
 <main id="archive" hidden></main>
 <script>
@@ -173,6 +188,7 @@
 
   // One card per publication showing one article at a time; ‹ › step through its articles.
   function showArchive(groups) {
+    const missing = groups.filter(g => !g.items.length).map(g => g.source);
     groups = groups.filter(g => g.items.length);
     if (!groups.length) return $("archive").replaceChildren(el("div", "No archive articles came back. Try Refresh.", "note"));
     $("archive").replaceChildren(...groups.map(g => {
@@ -201,7 +217,30 @@
       show();
       return a;
     }));
+    if (missing.length) $("archive").append(el("div", "Nothing from that time in: " + missing.join(", "), "note"));
   }
+
+  // Archive age: "Any" is a random mix from five years; a unit and number pick articles from about that long ago.
+  const AGES = { days: [1, 2, 3, 4, 5, 6], weeks: [1, 2, 3], months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], years: [1, 2, 3, 4, 5] };
+  let age = null;
+  const ageText = a => `${a.n} ${a.n === 1 ? a.unit.slice(0, -1) : a.unit}`;
+  function renderAges() {
+    for (const b of document.querySelectorAll("#ages [data-unit]")) b.classList.toggle("on", (age ? age.unit : "") === b.dataset.unit);
+    $("nums").replaceChildren(...(age ? AGES[age.unit].map(n => {
+      const b = el("button", String(n), n === age.n ? "on" : "");
+      b.setAttribute("aria-label", ageText({ unit: age.unit, n }) + " ago");
+      b.onclick = () => setAge(age.unit, n);
+      return b;
+    }) : []));
+    $("agenote").textContent = age ? "Articles from about " + ageText(age) + " ago" : "A random mix from the last five years";
+  }
+  function setAge(unit, n) {
+    age = unit ? { unit, n } : null;
+    renderAges();
+    load("archive", showArchive);
+  }
+  for (const b of document.querySelectorAll("#ages [data-unit]")) b.onclick = () => setAge(b.dataset.unit, 1);
+  renderAges();
 
   const ARCHIVE_SHOWN = 5;
   const pick = (items, n) => {
@@ -210,12 +249,25 @@
     return a.slice(0, n);
   };
 
-  // GitHub refreshes these data files every hour; Refresh reloads the latest copy and draws new archive articles.
+  // GitHub refreshes the headlines every hour and the Age picker's sets once a day;
+  // Refresh reloads the latest copies and draws new archive articles.
+  const getJson = path => fetch(path + "?t=" + Date.now(), { cache: "no-store" }).then(r => r.json());
+  let agesData = null;  // the dated sets, fetched once per Refresh when first needed
+  const latest = {};    // ignore an older request that finishes after a newer one
   async function load(name, show) {
+    const id = latest[name] = (latest[name] || 0) + 1;
     $(name).replaceChildren(el("div", "Loading…", "note"));
     try {
-      const data = await (await fetch("data/" + name + ".json?t=" + Date.now(), { cache: "no-store" })).json();
-      show(name === "archive" ? data.groups.map(g => ({ ...g, items: pick(g.items, ARCHIVE_SHOWN) })) : data.groups);
+      let data, groups;
+      if (name === "archive" && age) {
+        data = agesData = agesData || await getJson("ages/archive-ages.json");
+        groups = data.ages[age.unit + "-" + age.n] || [];
+      } else {
+        data = await getJson("data/" + name + ".json");
+        groups = data.groups;
+      }
+      if (id !== latest[name]) return;
+      show(name === "archive" ? groups.map(g => ({ ...g, items: pick(g.items, ARCHIVE_SHOWN) })) : groups);
       setFilter(filter);
       return data.updated;
     } catch {
@@ -225,6 +277,7 @@
 
   async function refresh() {
     $("refresh").disabled = true;
+    agesData = null;
     const [updated] = await Promise.all([load("headlines", showHeadlines), load("archive", showArchive)]);
     $("status").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" })
       + (updated ? " · headlines updated " + ago(updated) : "");
@@ -234,6 +287,7 @@
   function showTab(name) {
     for (const n of ["headlines", "archive"]) $("tab-" + n).setAttribute("aria-selected", n === name);
     $("headlines").hidden = name !== "headlines";
+    $("ages").hidden = name !== "archive";
     $("archive").hidden = name !== "archive";
   }
   $("tab-headlines").onclick = () => showTab("headlines");
