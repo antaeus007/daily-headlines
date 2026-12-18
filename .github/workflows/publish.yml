@@ -1,14 +1,15 @@
-# Fetches the headlines every hour and publishes the site to GitHub Pages.
-# The archive sets for the Age picker are rebuilt once a day; other runs reuse the published copy.
+# Fetches the headlines and publishes the site to GitHub Pages.
+# GitHub starts scheduled runs late or skips them on quiet repos, so runs are requested every
+# 30 minutes. The archive sets for the Age picker are rebuilt whenever the published copy is
+# more than 20 hours old; other runs reuse it.
 name: Publish Daily Headlines
 
 on:
   schedule:
-    - cron: "7 * * * *"    # every hour, at 7 minutes past
-    - cron: "37 2 * * *"   # daily, 02:37 UTC: rebuild the Age picker's archive sets
+    - cron: "7,37 * * * *"   # every 30 minutes (GitHub may start these late)
   push:
     branches: [main]
-  workflow_dispatch:        # "Run workflow" button in the Actions tab
+  workflow_dispatch:          # "Run workflow" button in the Actions tab
 
 permissions:
   contents: read
@@ -24,20 +25,22 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Archive sets for the Age picker (daily, or if the published copy is missing)
+      - name: Archive sets for the Age picker (reuse the published copy unless it is over 20 hours old)
         run: |
           live="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/ages/archive-ages.json"
           mkdir -p ages
-          if [ "${{ github.event.schedule }}" = "37 2 * * *" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] \
-             || ! curl -fsSL -o ages/archive-ages.json "$live"; then
-            python build.py --ages
+          fresh=no
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && curl -fsSL -o ages/archive-ages.json "$live"; then
+            fresh=$(python -c "import json, datetime as d; u = d.datetime.fromisoformat(json.load(open('ages/archive-ages.json'))['updated']); print('yes' if d.datetime.now(d.timezone.utc) - u < d.timedelta(hours=20) else 'no')")
           fi
+          echo "Published Age-picker sets fresh: $fresh"
+          if [ "$fresh" != "yes" ]; then python build.py --ages; fi
       - name: Fetch headlines and archive
         run: python build.py
       - name: Assemble site
@@ -45,8 +48,21 @@ jobs:
           mkdir _site
           cp -r index.html manifest.webmanifest icons data ages _site/
       - uses: actions/configure-pages@v5
+      # A separate upload name for each attempt, so "Re-run" never finds two uploads with the same name
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      # Publishing occasionally fails on GitHub's side; wait a minute and try once more
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
